@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, afterAll } from "vitest";
 import { createMain, defineCommand, renderUsage, runMain, showUsage } from "../src/index.ts";
+import { cyan } from "../src/_color.ts";
+import { CLIError } from "../src/_utils.ts";
 import * as commandModule from "../src/command.ts";
 
 describe("runMain", () => {
@@ -661,5 +663,153 @@ describe("createMain", () => {
     const main = createMain(defineCommand({}));
 
     expect(main).toBeInstanceOf(Function);
+  });
+});
+
+describe("unknown command hint", () => {
+  const run = async () => {};
+  const catchError = async (cmd: any, rawArgs: string[]): Promise<any> => {
+    try {
+      await commandModule.runCommand(cmd, { rawArgs });
+    } catch (error) {
+      return error;
+    }
+  };
+
+  it("lists subcommands in definition order", async () => {
+    const error = await catchError(
+      defineCommand({ subCommands: { build: { run }, dev: { run }, test: { run } } }),
+      ["nope"],
+    );
+    // Expected: CLIError with unchanged code and the list appended
+    expect(error).toBeInstanceOf(CLIError);
+    expect(error.code).toBe("E_UNKNOWN_COMMAND");
+    expect(error.message).toContain("Unknown command");
+    expect(error.message).toContain("nope");
+    expect(error.message).toContain("Available commands: build, dev, test");
+  });
+
+  it("does not sort names", async () => {
+    const error = await catchError(
+      defineCommand({ subCommands: { zeta: { run }, alpha: { run } } }),
+      ["x"],
+    );
+    // Expected: definition order preserved
+    expect(error.message).toContain("zeta, alpha");
+  });
+
+  it("omits hidden subcommands", async () => {
+    const error = await catchError(
+      defineCommand({
+        subCommands: { a: { run }, secret: { meta: { hidden: true }, run }, b: { run } },
+      }),
+      ["x"],
+    );
+    // Expected: hidden key absent
+    expect(error.message).toContain("Available commands: a, b");
+    expect(error.message).not.toContain("secret");
+  });
+
+  it("has no list when all subcommands are hidden", async () => {
+    const error = await catchError(
+      defineCommand({ subCommands: { s: { meta: { hidden: true }, run } } }),
+      ["x"],
+    );
+    // Expected: message unchanged from before
+    expect(error.message).not.toContain("Available commands");
+    expect(error.message).toBe(`Unknown command ${cyan("x")}`);
+  });
+
+  it("still runs alias and hidden-key matches", async () => {
+    const aliasMock = vi.fn();
+    const hiddenMock = vi.fn();
+    const cmd = defineCommand({
+      subCommands: {
+        install: { meta: { alias: "i" }, run: aliasMock },
+        secret: { meta: { hidden: true }, run: hiddenMock },
+      },
+    });
+    await commandModule.runCommand(cmd, { rawArgs: ["i"] });
+    await commandModule.runCommand(cmd, { rawArgs: ["secret"] });
+    // Expected: both run without error
+    expect(aliasMock).toHaveBeenCalledOnce();
+    expect(hiddenMock).toHaveBeenCalledOnce();
+  });
+
+  it("resolves lazy subCommands and lazy meta", async () => {
+    const error = await catchError(
+      defineCommand({
+        subCommands: async () => ({
+          lazy: () => Promise.resolve({ meta: () => ({ name: "lazy" }), run }),
+          hid: Promise.resolve({ meta: async () => ({ hidden: true }), run }),
+          plain: { run },
+        }),
+      } as any),
+      ["x"],
+    );
+    // Expected: lazy entries resolved, hidden one skipped
+    expect(error.message).toContain("Available commands: lazy, plain");
+  });
+
+  it("lists a single subcommand without trailing comma", async () => {
+    const error = await catchError(defineCommand({ subCommands: { only: { run } } }), ["x"]);
+    // Expected: single name
+    expect(error.message).toMatch(/Available commands: only$/);
+  });
+
+  it("lists names as written", async () => {
+    const error = await catchError(
+      defineCommand({ subCommands: { "db:migrate": { run }, "dry-run": { run } } }),
+      ["x"],
+    );
+    // Expected: keys unchanged
+    expect(error.message).toContain("db:migrate, dry-run");
+  });
+
+  it("lists only the failing level's subcommands when nested", async () => {
+    const error = await catchError(
+      defineCommand({
+        subCommands: { child: { subCommands: { x: { run }, y: { run } } }, other: { run } },
+      }),
+      ["child", "bad"],
+    );
+    // Expected: child level keys only
+    expect(error.message).toContain("Available commands: x, y");
+    expect(error.message).not.toContain("other");
+  });
+
+  it("leaves the default sub command error unchanged", async () => {
+    const error = await catchError(
+      defineCommand({ default: "missing", subCommands: { a: { run } } } as any),
+      [],
+    );
+    // Expected: no list in the default error
+    expect(error.message).toContain("not found in subCommands.");
+    expect(error.message).not.toContain("Available commands");
+  });
+
+  it("does not list aliases", async () => {
+    const error = await catchError(
+      defineCommand({ subCommands: { install: { meta: { alias: "i" }, run } } }),
+      ["x"],
+    );
+    // Expected: alias absent
+    expect(error.message).toMatch(/Available commands: install$/);
+  });
+
+  it("runMain prints usage first, then the error with the list", async () => {
+    const logMock = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const errMock = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    logMock.mockClear();
+    errMock.mockClear();
+    await runMain(
+      defineCommand({ meta: { name: "cli" }, subCommands: { build: { run }, dev: { run } } }),
+      { rawArgs: ["nope"] },
+    );
+    // Expected: usage printed before the error message
+    expect(logMock).toHaveBeenCalled();
+    expect(errMock).toHaveBeenCalledOnce();
+    expect(errMock.mock.calls[0]![0]).toContain("Available commands: build, dev");
+    expect(logMock.mock.invocationCallOrder[0]!).toBeLessThan(errMock.mock.invocationCallOrder[0]!);
   });
 });

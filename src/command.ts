@@ -56,7 +56,12 @@ export async function runCommand<T extends ArgsDef = ArgsDef>(
       if (explicitName) {
         const subCommand = await _findSubCommand(subCommands, explicitName);
         if (!subCommand) {
-          throw new CLIError(`Unknown command ${cyan(explicitName)}`, "E_UNKNOWN_COMMAND");
+          const available = await _listVisibleSubCommandNames(subCommands);
+          throw new CLIError(
+            `Unknown command ${cyan(explicitName)}` +
+              (available.length > 0 ? `. Available commands: ${available.join(", ")}` : ""),
+            "E_UNKNOWN_COMMAND",
+          );
         }
         await runCommand(subCommand, {
           rawArgs: opts.rawArgs.slice(subCommandArgIndex + 1),
@@ -166,6 +171,18 @@ async function _findSubCommand(
       }
     }
   }
+}
+
+async function _listVisibleSubCommandNames(subCommands: SubCommandsDef): Promise<string[]> {
+  const names: string[] = [];
+  for (const [name, sub] of Object.entries(subCommands)) {
+    const resolved = await resolveValue(sub);
+    const meta = await resolveValue(resolved?.meta);
+    if (!meta?.hidden) {
+      names.push(name);
+    }
+  }
+  return names;
 }
 
 function findSubCommandIndex(rawArgs: string[], argsDef: ArgsDef): number {
