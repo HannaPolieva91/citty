@@ -58,7 +58,7 @@ Arguments are **case-agnostic** — `--user-name` and `--userName` resolve to th
 
 ### Error Handling
 
-Custom `CLIError` class with error codes: `EARG`, `E_UNKNOWN_COMMAND`, `E_NO_COMMAND`, `E_NO_VERSION`. Usage is auto-shown before error messages in `runMain`.
+Custom `CLIError` class with error codes: `EARG`, `E_UNKNOWN_COMMAND`, `E_NO_COMMAND`, `E_NO_VERSION`. Usage is auto-shown before error messages in `runMain`. `E_UNKNOWN_COMMAND` for a user-typed name also lists the visible (non-hidden) subcommand keys.
 
 ## Dependencies
 
